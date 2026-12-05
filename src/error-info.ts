@@ -19,7 +19,7 @@ import type {
  */
 
 const AUTH_PATTERN =
-  /\b(?:40[13]|unauthori[sz]ed|authentication failed|oauth|not authenticated|sign[- ]?in|invalid api key|expired token)\b/i;
+  /\b(?:40[13]|unauthori[sz]ed|authentication failed|oauth|not authenticated|sign[- ]?in|invalid api key|expired token|not logged in|add an api key|run \/login)\b/i;
 const BILLING_PATTERN =
   /\b(?:402|billing|payment required|insufficient (?:credit|funds|balance))\b/i;
 const RATE_LIMIT_PATTERN =
@@ -34,8 +34,13 @@ const STREAM_PATTERN =
   /stream (?:disconnected|closed|ended|interrupted)|incomplete chunked|unexpected end of stream/i;
 const INTERNAL_PATTERN =
   /\b(?:500|502|504)\b|internal server error|bad gateway|gateway timeout/i;
+/**
+ * Model existence is deliberately absent here: bb sends only catalog-
+ * validated names, so "no such model" is a lost upstream route — `unknown`,
+ * which bb's retry policy treats as switchable — not a caller typo.
+ */
 const BAD_REQUEST_PATTERN =
-  /\b400\b|invalid request|unsupported (?:model|parameter)|unknown model/i;
+  /\b40[04]\b|invalid request|unsupported (?:model|parameter)/i;
 
 /**
  * Only a status the message names as one. `429` beside the word `status` or
