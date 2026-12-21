@@ -6,6 +6,7 @@
  * view cursors — and answers the same command plane.
  */
 import { createInterface } from "node:readline";
+import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 
 const sessions = new Map();
@@ -321,6 +322,21 @@ function finishTurn(sessionId, turnId, toolItemId, promptText, refused, decision
       text: reply,
     },
   });
+  const sourceState = sessions.get(sessionId);
+  if (sourceState !== undefined) {
+    sourceState.completedTurnIds ??= [];
+    sourceState.completedTurnIds.push(turnId);
+  }
+  if (process.env.FAKE_MUSE_TURNS_FILE) {
+    let all = {};
+    try {
+      all = JSON.parse(readFileSync(process.env.FAKE_MUSE_TURNS_FILE, "utf8"));
+    } catch {
+      all = {};
+    }
+    all[sessionId] = [...(all[sessionId] ?? []), turnId];
+    writeFileSync(process.env.FAKE_MUSE_TURNS_FILE, JSON.stringify(all));
+  }
   viewNotify(sessionId, "turn/completed", {
     turnId,
     terminal: "completed",
@@ -509,6 +525,21 @@ function runTurn(sessionId, turnId, promptText) {
     windowTokens: 1_048_576,
     pressure: "normal",
   });
+  const sourceState = sessions.get(sessionId);
+  if (sourceState !== undefined) {
+    sourceState.completedTurnIds ??= [];
+    sourceState.completedTurnIds.push(turnId);
+  }
+  if (process.env.FAKE_MUSE_TURNS_FILE) {
+    let all = {};
+    try {
+      all = JSON.parse(readFileSync(process.env.FAKE_MUSE_TURNS_FILE, "utf8"));
+    } catch {
+      all = {};
+    }
+    all[sessionId] = [...(all[sessionId] ?? []), turnId];
+    writeFileSync(process.env.FAKE_MUSE_TURNS_FILE, JSON.stringify(all));
+  }
   viewNotify(sessionId, "turn/completed", {
     turnId,
     terminal: "completed",
@@ -653,6 +684,45 @@ function handle(message) {
         fail(-32031, `unknown session ${source}`, { kind: "sessionNotFound" });
         return;
       }
+      const inherited = sessions.get(source);
+      if (method === "session/fork") {
+        if (process.env.FAKE_MUSE_FORK_LOG) {
+          appendFileSync(
+            process.env.FAKE_MUSE_FORK_LOG,
+            `${JSON.stringify(params ?? {})}\n`,
+          );
+        }
+        const cutPoint = params?.cutPoint;
+        if (cutPoint !== undefined) {
+          let completed = inherited?.completedTurnIds ?? [];
+          if (completed.length === 0 && process.env.FAKE_MUSE_TURNS_FILE) {
+            try {
+              const all = JSON.parse(
+                readFileSync(process.env.FAKE_MUSE_TURNS_FILE, "utf8"),
+              );
+              if (Array.isArray(all[source])) {
+                completed = all[source];
+              }
+            } catch {
+              completed = [];
+            }
+          }
+          if (
+            typeof cutPoint?.lastTurnId !== "string" ||
+            !completed.includes(cutPoint.lastTurnId)
+          ) {
+            fail(
+              -32033,
+              `fork boundary invalid: unknown or incomplete turn ${String(cutPoint?.lastTurnId)}`,
+              {
+                kind: "forkBoundaryInvalid",
+                lastTurnId: String(cutPoint?.lastTurnId ?? ""),
+              },
+            );
+            return;
+          }
+        }
+      }
       const sessionId = method === "session/fork" ? randomUUID() : source;
       /**
        * A session whose process died still holds the approval it was waiting
@@ -672,11 +742,20 @@ function handle(message) {
           { announce: false },
         );
       }
-      const inherited = sessions.get(source);
       sessions.set(sessionId, {
         turns: 0,
         poisoned: poisonEverySession || inherited?.poisoned === true,
         items: inherited?.items ?? [],
+        completedTurnIds:
+          method === "session/fork" &&
+          typeof params?.cutPoint?.lastTurnId === "string"
+            ? (inherited?.completedTurnIds ?? []).slice(
+                0,
+                (inherited?.completedTurnIds ?? []).indexOf(
+                  params.cutPoint.lastTurnId,
+                ) + 1,
+              )
+            : [...(inherited?.completedTurnIds ?? [])],
       });
       /**
        * A session Muse accepts back but hands no view cursor for: it still

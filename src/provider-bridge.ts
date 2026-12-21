@@ -606,7 +606,11 @@ type ConstructionRequest =
   | { kind: "start" }
   | { kind: "fresh" }
   | { kind: "resume"; providerThreadId: string }
-  | { kind: "fork"; sourceProviderThreadId: string };
+  | {
+      kind: "fork";
+      sourceProviderThreadId: string;
+      sourceProviderCheckpointId?: string;
+    };
 
 /**
  * Builds the live runtime for an attachment: one `muse serve` child per thread,
@@ -846,7 +850,15 @@ async function openSession(args: {
         request.kind === "resume"
           ? MSP_METHODS.sessionResume
           : MSP_METHODS.sessionFork,
-      params: { commandId: uuidV7(), sessionId: sourceId, excludeItems: true },
+      params: {
+        commandId: uuidV7(),
+        sessionId: sourceId,
+        excludeItems: true,
+        ...(request.kind === "fork" &&
+        request.sourceProviderCheckpointId !== undefined
+          ? { cutPoint: { lastTurnId: request.sourceProviderCheckpointId } }
+          : {}),
+      },
       resultSchema: mspSessionResumeResultSchema,
       timeoutMs: COMMAND_TIMEOUT_MS,
     });
@@ -2866,7 +2878,7 @@ const handlers: Record<string, RequestHandler> = {
         threadArchive: false,
         threadRename: false,
         threadGoalClear: false,
-        fork: "tip",
+        fork: "checkpoint",
         approvalEnforcedBy: "runtime",
         steerMode: "inject",
         skills: { configure: false },
@@ -3050,15 +3062,13 @@ const handlers: Record<string, RequestHandler> = {
       invalidParams(id, BRIDGE_REQUEST_METHODS.threadFork, parsed.error.issues);
       return;
     }
-    if (parsed.data.sourceProviderCheckpointId !== undefined) {
-      io.sendError(
-        id,
-        BRIDGE_JSON_RPC_ERRORS.FORK_CHECKPOINT_UNSUPPORTED,
-        "Muse forks at the tip of a session, not at a checkpoint",
-      );
-      return;
-    }
-    const { threadId, cwd, options, sourceProviderThreadId } = parsed.data;
+    const {
+      threadId,
+      cwd,
+      options,
+      sourceProviderThreadId,
+      sourceProviderCheckpointId,
+    } = parsed.data;
     const attachment = registerAttachment({
       threadId,
       cwd,
@@ -3070,7 +3080,13 @@ const handlers: Record<string, RequestHandler> = {
       const runtime = await constructRuntime({
         attachment,
         options,
-        request: { kind: "fork", sourceProviderThreadId },
+        request: {
+          kind: "fork",
+          sourceProviderThreadId,
+          ...(sourceProviderCheckpointId === undefined
+            ? {}
+            : { sourceProviderCheckpointId }),
+        },
       });
       io.sendResult(id, {
         providerThreadId: runtime.sessionId,

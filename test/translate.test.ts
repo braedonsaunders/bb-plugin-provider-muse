@@ -119,7 +119,12 @@ describe("turn lifecycle", () => {
         sourceRange: {},
       }),
     ).toEqual([
-      { kind: "turn.boundary", status: "completed", providerTurnId: TURN_ID },
+      {
+        kind: "turn.boundary",
+        status: "completed",
+        providerCheckpointId: TURN_ID,
+        providerTurnId: TURN_ID,
+      },
     ]);
   });
 
@@ -560,7 +565,12 @@ describe("typed provider errors", () => {
       sourceRange: {},
     });
     expect(deltas).toEqual([
-      { kind: "turn.boundary", status: "completed", providerTurnId: TURN_ID },
+      {
+        kind: "turn.boundary",
+        status: "completed",
+        providerCheckpointId: TURN_ID,
+        providerTurnId: TURN_ID,
+      },
     ]);
   });
 });
@@ -734,5 +744,53 @@ describe("unsupported media", () => {
       },
     });
     expect(String(classified.restart?.reason)).toContain("route");
+  });
+});
+
+describe("fork checkpoint ids", () => {
+  it("emits providerCheckpointId on completed turns", () => {
+    const translator = new MuseTranslator({ cwd: "/workspace" });
+    translator.onNotification("turn/started", {
+      sessionId: SESSION_ID,
+      turnId: TURN_ID,
+    });
+    const deltas = translator.onNotification("turn/completed", {
+      sessionId: SESSION_ID,
+      turnId: TURN_ID,
+      terminal: "completed",
+    });
+    expect(deltas).toEqual([
+      {
+        kind: "turn.boundary",
+        status: "completed",
+        providerCheckpointId: TURN_ID,
+        providerTurnId: TURN_ID,
+      },
+    ]);
+  });
+
+  it("omits providerCheckpointId on failed and interrupted turns", () => {
+    for (const [terminal, expectedStatus] of [
+      ["failed", "failed"],
+      ["cancelled", "interrupted"],
+    ] as const) {
+      const translator = new MuseTranslator({ cwd: "/workspace" });
+      translator.onNotification("turn/started", {
+        sessionId: SESSION_ID,
+        turnId: TURN_ID,
+      });
+      const deltas = translator.onNotification("turn/completed", {
+        sessionId: SESSION_ID,
+        turnId: TURN_ID,
+        terminal,
+      });
+      const boundary = deltas.find((delta) => delta.kind === "turn.boundary");
+      expect(boundary).toMatchObject({
+        kind: "turn.boundary",
+        status: expectedStatus,
+        providerTurnId: TURN_ID,
+      });
+      expect(boundary).not.toHaveProperty("providerCheckpointId");
+    }
   });
 });
